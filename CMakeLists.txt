@@ -152,15 +152,8 @@ endif()
 # Define all executables based on platform
 
 if(USE_CUDA)
-  add_executable(stencil_2d_benchmark examples/cuda/stencil_2d_benchmark.cu)
-  add_executable(stencil_2d_tiled_benchmark examples/cuda/stencil_2d_tiled_benchmark.cu)
-  add_executable(stencil_2d_compare examples/cuda/stencil_2d_tiled_optimized.cu)
-  add_executable(matmul_cpu_naive examples/cuda/matrix_cpu_naive.cu)
-  add_executable(matmul_cpu_ns examples/cuda/matrix_cpu_naive_shared.cu)
-  add_executable(matmul_cpu_nsc examples/cuda/matrix_cpu_naive_shared_cublas.cu)
-
-  # Link CUDA libraries
-  target_link_libraries(matmul_cpu_nsc PRIVATE CUDA::cublas)
+  # NVIDIA examples - all CUDA examples are now in examples/nvidia/
+  add_subdirectory(examples/nvidia)
 endif()
 
 if(USE_AMD)
@@ -194,6 +187,20 @@ if(ENABLE_KOKKOS)
   find_package(Kokkos REQUIRED)
   message(STATUS "Kokkos found, building Kokkos examples (platform-agnostic)")
 
-  add_executable(matmul_kokkos examples/cuda/matrix_kokkos.cpp)
+  # Original Kokkos example with manual NVTX
+  add_executable(matmul_kokkos examples/nvidia/matrix_kokkos.cpp)
   target_link_libraries(matmul_kokkos PRIVATE Kokkos::kokkos)
+
+  # Kokkos example with automatic NVTX connector (CUDA only)
+  if(USE_CUDA)
+    add_executable(matmul_kokkos_nvtx examples/nvidia/matrix_kokkos_nvtx.cpp)
+    target_link_libraries(matmul_kokkos_nvtx PRIVATE
+      Kokkos::kokkos
+      CUDA::nvtx3
+    )
+    target_include_directories(matmul_kokkos_nvtx PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/examples/nvidia
+    )
+    message(STATUS "Building Kokkos-NVTX connector example")
+  endif()
 endif()

@@ -1,0 +1,629 @@
+# NVIDIA GPU Profiling Tools Training
+
+This directory contains examples and comprehensive instructions for profiling CUDA applications using NVIDIA's profiling tools.
+
+## NVIDIA Profiling Tools Overview
+
+NVIDIA provides a comprehensive suite of profiling tools for CUDA applications:
+
+1. **Nsight Systems** - System-wide timeline profiling and tracing
+2. **Nsight Compute** - Detailed kernel-level performance analysis
+3. **Nsight Graphics** - Graphics and compute workload analysis (not covered here)
+4. **CUDA-GDB** - CUDA debugger with debugging capabilities
+
+## Requirements
+
+- NVIDIA GPU with CUDA support (Compute Capability 3.5+)
+- CUDA Toolkit 11.0+ installed
+- Nsight Systems (included with CUDA Toolkit)
+- Nsight Compute (included with CUDA Toolkit)
+- CMake 3.18+
+- Python 3.8+ (for PyTorch examples)
+
+### Install CUDA Toolkit
+
+Download from [NVIDIA CUDA Downloads](https://developer.nvidia.com/cuda-downloads)
+
+**Ubuntu/Debian:**
+```bash
+wget https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb
+sudo dpkg -i cuda-keyring_1.1-1_all.deb
+sudo apt-get update
+sudo apt-get install cuda-toolkit-12-3
+```
+
+**Environment Setup:**
+```bash
+export PATH=/usr/local/cuda/bin:$PATH
+export LD_LIBRARY_PATH=/usr/local/cuda/lib64:$LD_LIBRARY_PATH
+```
+
+### Verify Installation
+
+```bash
+nvidia-smi              # Check GPU and driver
+nvcc --version          # Check CUDA compiler
+nsys --version          # Check Nsight Systems
+ncu --version           # Check Nsight Compute
+```
+
+## NVIDIA Profiling Tools
+
+### 1. Nsight Systems - Timeline Profiling
+
+Nsight Systems provides system-wide performance analysis with CPU and GPU activity visualization.
+
+#### Basic Usage
+
+**Profile application:**
+```bash
+nsys profile -o output ./application
+```
+
+**Profile with specific trace types:**
+```bash
+nsys profile -t cuda,nvtx,cublas,cudnn -o output ./application
+```
+
+**Profile Python/PyTorch:**
+```bash
+nsys profile -t cuda,nvtx,cudnn --capture-range=cudaProfilerApi -o output python train.py
+```
+
+#### Common Options
+
+```bash
+-o <filename>              # Output file name
+-t <trace>                 # Trace types: cuda, nvtx, cublas, cudnn, osrt, opengl
+--stats=true              # Generate summary statistics
+--capture-range=cudaProfilerApi  # Only profile between cudaProfilerStart/Stop
+--duration=<seconds>      # Profile for specified duration
+--delay=<seconds>         # Wait before starting profile
+```
+
+#### Trace Types
+
+- **cuda**: CUDA API calls and kernel launches
+- **nvtx**: NVTX ranges (custom annotations)
+- **cublas**: cuBLAS library calls
+- **cudnn**: cuDNN library calls
+- **osrt**: OS runtime libraries
+- **opengl**: OpenGL API calls
+
+#### Advanced Features
+
+**Sampling CPU threads:**
+```bash
+nsys profile --sample=cpu --backtrace=dwarf -o output ./app
+```
+
+**Environment variables:**
+```bash
+nsys profile --trace=cuda,nvtx --cuda-memory-usage=true -o output ./app
+```
+
+**Profiling MPI applications:**
+```bash
+nsys profile -o node_%q{OMPI_COMM_WORLD_RANK} mpirun -n 4 ./app
+```
+
+#### Output Files
+
+- `<name>.nsys-rep` - Binary report file (view in Nsight Systems GUI)
+- `<name>.sqlite` - SQLite database (for scripting/analysis)
+
+#### Viewing Results
+
+**GUI (Recommended):**
+```bash
+nsys-ui output.nsys-rep
+```
+
+**Command-line reports:**
+```bash
+# Summary statistics
+nsys stats output.nsys-rep
+
+# CUDA API summary
+nsys stats output.nsys-rep --report cuda_api_sum
+
+# CUDA kernel summary
+nsys stats output.nsys-rep --report cuda_gpu_kern_sum
+
+# CUDA memory operations
+nsys stats output.nsys-rep --report cuda_gpu_mem_sum
+
+# Export to CSV
+nsys stats output.nsys-rep --report cuda_gpu_kern_sum --format csv --output kernels.csv
+```
+
+### 2. Nsight Compute - Kernel Analysis
+
+Nsight Compute provides detailed kernel-level performance metrics and guided analysis.
+
+#### Basic Usage
+
+**Profile with default metrics:**
+```bash
+ncu -o output ./application
+```
+
+**Profile with full metric set:**
+```bash
+ncu --set full -o output ./application
+```
+
+**Profile with source code correlation:**
+```bash
+ncu --set full --import-source on -o output ./application
+```
+
+#### Common Options
+
+```bash
+-o <filename>                # Output file name
+--set <ruleset>             # Metric set: basic, full, detailed
+--kernel-name <regex>       # Filter specific kernels
+--launch-skip <n>           # Skip first n kernel launches
+--launch-count <n>          # Profile n kernel launches
+--import-source on          # Import source code for correlation
+--target-processes all      # Profile all processes
+```
+
+#### Metric Sets
+
+- **basic**: Essential metrics, fast collection
+- **full**: Comprehensive metrics, recommended for optimization
+- **detailed**: All available metrics, very detailed
+
+#### Section-Based Analysis
+
+Profile specific analysis sections:
+
+```bash
+# Speed of Light (high-level overview)
+ncu --section SpeedOfLight -o output ./app
+
+# Memory workload analysis
+ncu --section MemoryWorkloadAnalysis -o output ./app
+
+# Compute workload analysis
+ncu --section ComputeWorkloadAnalysis -o output ./app
+
+# Occupancy analysis
+ncu --section Occupancy -o output ./app
+
+# Source code analysis
+ncu --section SourceCounters --import-source on -o output ./app
+```
+
+#### Custom Metrics
+
+Create `metrics.txt` file:
+```
+sm__throughput.avg.pct_of_peak_sustained_active
+dram__throughput.avg.pct_of_peak_sustained_elapsed
+l1tex__t_sector_hit_rate.pct
+```
+
+Use with:
+```bash
+ncu --metrics-file metrics.txt -o output ./app
+```
+
+**List available metrics:**
+```bash
+# All metrics
+ncu --query-metrics
+
+# Search for specific metrics
+ncu --query-metrics | grep memory
+ncu --query-metrics | grep occupancy
+```
+
+#### Kernel Filtering
+
+**By name:**
+```bash
+# Exact name
+ncu --kernel-name "myKernel" ./app
+
+# Regex pattern
+ncu --kernel-name "regex:matmul.*" ./app
+
+# Multiple kernels
+ncu --kernel-name "kernel1" --kernel-name "kernel2" ./app
+```
+
+**By launch:**
+```bash
+# Skip first 10 launches, profile next 5
+ncu --launch-skip 10 --launch-count 5 ./app
+```
+
+#### Output Files
+
+- `<name>.ncu-rep` - Binary report file (view in Nsight Compute GUI)
+
+#### Viewing Results
+
+**GUI (Recommended):**
+```bash
+ncu-ui output.ncu-rep
+```
+
+**Command-line:**
+```bash
+# Overview
+ncu --import output.ncu-rep
+
+# Detailed page
+ncu --import output.ncu-rep --page details
+
+# Specific section
+ncu --import output.ncu-rep --page SpeedOfLight
+
+# Raw metrics
+ncu --import output.ncu-rep --page raw
+
+# Export to CSV
+ncu --import output.ncu-rep --csv
+```
+
+### 3. NVTX - Custom Annotations
+
+NVTX (NVIDIA Tools Extension) allows custom code annotations for better profiling visualization.
+
+#### C/C++ API
+
+```cpp
+#include <nvtx3/nvToolsExt.h>
+
+// Range with message
+nvtxRangePush("Forward Pass");
+forward_pass();
+nvtxRangePop();
+
+// Colored range
+nvtxEventAttributes_t attr = {0};
+attr.version = NVTX_VERSION;
+attr.size = NVTX_EVENT_ATTRIB_STRUCT_SIZE;
+attr.colorType = NVTX_COLOR_ARGB;
+attr.color = 0xFF00FF00;  // Green
+attr.messageType = NVTX_MESSAGE_TYPE_ASCII;
+attr.message.ascii = "Backward Pass";
+nvtxRangePushEx(&attr);
+backward_pass();
+nvtxRangePop();
+```
+
+#### Python API
+
+```python
+import torch.cuda.nvtx as nvtx
+
+# Range context manager
+with nvtx.range("data_loading"):
+    data = load_data()
+
+# Manual push/pop
+nvtx.range_push("training")
+train_step()
+nvtx.range_pop()
+```
+
+#### Profile with NVTX
+
+```bash
+nsys profile -t cuda,nvtx -o output ./app
+```
+
+## Profiling Workflow
+
+### Step 1: System-Wide Overview (Nsight Systems)
+
+Start with Nsight Systems to understand overall application behavior:
+
+```bash
+# Profile the application
+nsys profile -t cuda,nvtx,cublas -o app_timeline ./app
+
+# View in GUI to identify:
+# - Kernel execution timeline
+# - CPU-GPU synchronization
+# - Memory transfers
+# - API overhead
+# - Hot kernels (most time-consuming)
+```
+
+**What to look for:**
+- Long gaps between kernels (potential for concurrency)
+- Excessive CPU-GPU synchronization
+- Memory transfer bottlenecks
+- Dominant kernels (candidates for optimization)
+
+### Step 2: Kernel Deep Dive (Nsight Compute)
+
+Once hot kernels are identified, use Nsight Compute for detailed analysis:
+
+```bash
+# Profile the hot kernel
+ncu --set full --kernel-name "myHotKernel" -o kernel_detail ./app
+
+# Analyze in GUI for:
+# - SM throughput
+# - Memory bandwidth utilization
+# - Occupancy
+# - Instruction mix
+# - Memory access patterns
+```
+
+**Key metrics to examine:**
+
+**Speed of Light:**
+- SM Throughput < 60% → Memory-bound
+- Memory Throughput < 60% → Compute-bound
+- Both high (>80%) → Well-balanced
+
+**Memory:**
+- L2 hit rate < 70% → Poor cache utilization
+- Global load efficiency < 80% → Uncoalesced accesses
+- Shared memory bank conflicts → Need better access patterns
+
+**Compute:**
+- Low occupancy → Register or shared memory pressure
+- High warp stalls → Memory latency issues
+
+### Step 3: Optimization Iteration
+
+After identifying bottlenecks:
+
+1. Make targeted optimizations
+2. Re-profile with same tools
+3. Compare metrics before/after
+4. Validate performance gains
+
+```bash
+# Baseline
+ncu --set full -o baseline ./app_v1
+
+# After optimization
+ncu --set full -o optimized ./app_v2
+
+# Compare (load both in GUI side-by-side)
+```
+
+## Examples in This Directory
+
+### Matrix Multiplication Examples
+
+**1. Naive Implementation (`matrix_multiply.cu`)**
+- Basic matrix multiplication kernel
+- No optimizations
+- Demonstrates baseline performance
+- Output: `matmul_cuda`
+
+**2. Shared Memory Optimized (`matrix_multiply_shared.cu`)**
+- Tiled matrix multiplication using shared memory
+- Reduces global memory accesses
+- Demonstrates memory hierarchy optimization
+- Output: `matmul_cuda_shared`
+
+**3. cuBLAS Comparison (`matrix_multiply_cublas.cu`)**
+- Compares custom kernel vs cuBLAS GEMM
+- Shows library performance benefits
+- Validates custom implementations
+- Output: `matmul_cuda_cublas`
+
+### Building the Examples
+
+```bash
+# From project root
+cmake -S . -B build -DUSE_CUDA=ON -DENABLE_LINEINFO=ON
+cmake --build build -j
+
+# Executables will be in build/
+ls build/matmul_cuda*
+```
+
+For specific GPU architectures:
+
+```bash
+# V100 (sm_70)
+cmake -S . -B build -DUSE_CUDA=ON -DCUDA_ARCH_SM70=ON
+
+# A100 (sm_80)
+cmake -S . -B build -DUSE_CUDA=ON -DCUDA_ARCH_SM80=ON
+
+# H100 (sm_90)
+cmake -S . -B build -DUSE_CUDA=ON -DCUDA_ARCH_SM90=ON
+```
+
+### Running Examples
+
+```bash
+# Run directly
+./build/matmul_cuda
+./build/matmul_cuda_shared
+./build/matmul_cuda_cublas
+
+# Profile with Nsight Systems
+nsys profile -o matmul_timeline ./build/matmul_cuda
+
+# Profile with Nsight Compute
+ncu --set full -o matmul_analysis ./build/matmul_cuda
+```
+
+## PyTorch Example
+
+See [mnist_cuda.py](mnist_cuda.py) for PyTorch profiling example with NVTX annotations.
+
+```bash
+# Run training
+python mnist_cuda.py
+
+# Profile with Nsight Systems
+nsys profile -t cuda,nvtx,cudnn --capture-range=cudaProfilerApi \
+    -o mnist_profile python mnist_cuda.py
+
+# View timeline
+nsys-ui mnist_profile.nsys-rep
+```
+
+## Automated Profiling
+
+Use the provided automation script:
+
+```bash
+./profile_all.sh
+```
+
+This script will:
+- Check for required tools
+- Profile all built examples
+- Generate timeline traces (Nsight Systems)
+- Generate kernel analysis (Nsight Compute)
+- Create summary reports
+- Save results in `profiling_results/`
+
+## Tips and Best Practices
+
+### Building for Profiling
+
+1. **Always enable line info** for source-level profiling:
+   ```bash
+   nvcc -lineinfo kernel.cu
+   # Or in CMake: -DENABLE_LINEINFO=ON
+   ```
+
+2. **Use debug info for detailed analysis**:
+   ```bash
+   nvcc -G -lineinfo kernel.cu  # Full debug info
+   ```
+
+3. **Avoid optimizations during profiling** (for accurate source correlation):
+   ```bash
+   nvcc -O0 -lineinfo kernel.cu
+   ```
+
+### Profiling Efficiently
+
+1. **Start broad, then narrow down**:
+   - First: Nsight Systems for overview
+   - Then: Nsight Compute for hot kernels only
+
+2. **Use kernel filtering** to reduce overhead:
+   ```bash
+   ncu --kernel-name "regex:hot.*" ./app
+   ```
+
+3. **Profile representative workloads**:
+   - Small test inputs may not expose real bottlenecks
+   - Profile with production-size data
+
+4. **Use NVTX for code regions**:
+   - Annotate important code sections
+   - Makes timeline easier to navigate
+
+### Interpreting Results
+
+**Memory-bound kernels:**
+- Optimize data layout
+- Improve cache utilization
+- Use shared memory
+- Coalesce memory accesses
+
+**Compute-bound kernels:**
+- Increase instruction-level parallelism
+- Reduce instruction count
+- Use faster operations (e.g., FMA instead of separate mul+add)
+- Consider tensor cores for applicable workloads
+
+**Low occupancy:**
+- Reduce register usage
+- Reduce shared memory usage
+- Adjust block size
+- Simplify kernel logic
+
+## Common Issues and Solutions
+
+### Issue: "Failed to access performance counters"
+
+**Cause:** Insufficient permissions
+
+**Solution:**
+```bash
+# Temporary
+sudo sh -c 'echo 1 >/proc/sys/kernel/perf_event_paranoid'
+
+# Permanent
+echo 'kernel.perf_event_paranoid=1' | sudo tee -a /etc/sysctl.conf
+```
+
+### Issue: "No CUDA-capable device detected"
+
+**Cause:** GPU not visible or driver issues
+
+**Solution:**
+```bash
+nvidia-smi  # Check if GPU is visible
+# If not, reinstall drivers or check hardware
+```
+
+### Issue: Large profile files
+
+**Cause:** Too much trace data collected
+
+**Solution:**
+```bash
+# Limit trace duration
+nsys profile --duration=10 -o output ./app
+
+# Filter trace types
+nsys profile -t cuda,nvtx -o output ./app  # Skip osrt, cublas, etc.
+```
+
+### Issue: ncu takes too long
+
+**Cause:** Full metric set is expensive
+
+**Solution:**
+```bash
+# Use basic or focused metric sets
+ncu --set basic -o output ./app
+
+# Profile fewer kernel launches
+ncu --launch-count 1 -o output ./app
+
+# Use specific sections only
+ncu --section SpeedOfLight -o output ./app
+```
+
+## Resources
+
+### Official Documentation
+- [Nsight Systems User Guide](https://docs.nvidia.com/nsight-systems/)
+- [Nsight Compute User Guide](https://docs.nvidia.com/nsight-compute/)
+- [NVTX Documentation](https://docs.nvidia.com/nvtx/)
+- [CUDA C Programming Guide](https://docs.nvidia.com/cuda/cuda-c-programming-guide/)
+
+### Training Materials
+- [NVIDIA Deep Learning Institute](https://www.nvidia.com/en-us/training/)
+- [CUDA Training Series](https://www.nvidia.com/en-us/on-demand/cuda-training/)
+
+### Other Files
+- [QUICKSTART.md](QUICKSTART.md) - Fast-track guide for beginners
+- [INDEX.md](INDEX.md) - Complete file index
+- [../amd/NVIDIA_AMD_COMPARISON.md](../amd/NVIDIA_AMD_COMPARISON.md) - Cross-platform comparison
+
+## Support and Community
+
+- [NVIDIA Developer Forums](https://forums.developer.nvidia.com/)
+- [CUDA GitHub Samples](https://github.com/NVIDIA/cuda-samples)
+- [Stack Overflow - CUDA tag](https://stackoverflow.com/questions/tagged/cuda)
+
+---
+
+**Last Updated:** 2026-11-10  
+**CUDA Version Tested:** 12.3+  
+**Profiler Versions:** Nsight Systems 2023.4+, Nsight Compute 2023.3+

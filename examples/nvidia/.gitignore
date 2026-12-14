@@ -1,0 +1,29 @@
+# Build artifacts
+*.o
+*.a
+*.so
+*.exe
+matmul_cuda
+matmul_cuda_shared
+matmul_cuda_cublas
+
+# Profiling outputs
+*.nsys-rep
+*.ncu-rep
+*.sqlite
+*.qdrep
+*.qdstrm
+
+# Nsight outputs
+report_*.html
+report_*.csv
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Data files
+*.pt
+*.pth
+data/

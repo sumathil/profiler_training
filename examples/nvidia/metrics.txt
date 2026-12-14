@@ -1,0 +1,37 @@
+# Nsight Compute Metrics Configuration
+# Use with: ncu --metrics-file metrics.txt ./app
+
+# GPU Speed of Light (high-level utilization)
+gpu__time_duration.sum
+sm__throughput.avg.pct_of_peak_sustained_active
+gpu__compute_memory_throughput.avg.pct_of_peak_sustained_elapsed
+
+# Memory Throughput
+dram__throughput.avg.pct_of_peak_sustained_elapsed
+dram__bytes.sum
+dram__bytes_read.sum
+dram__bytes_write.sum
+
+# L2 Cache
+lts__t_sectors.sum
+lts__t_sector_hit_rate.pct
+l1tex__t_sector_hit_rate.pct
+
+# Compute Utilization
+sm__cycles_active.avg.pct_of_peak_sustained_elapsed
+sm__warps_active.avg.pct_of_peak_sustained_active
+
+# Occupancy
+sm__warps_active.avg.per_cycle_active
+sm__maximum_warps_per_active_cycle_pct
+
+# Instruction Mix
+smsp__sass_thread_inst_executed_op_dadd_pred_on.sum
+smsp__sass_thread_inst_executed_op_dmul_pred_on.sum
+smsp__sass_thread_inst_executed_op_fadd_pred_on.sum
+smsp__sass_thread_inst_executed_op_fmul_pred_on.sum
+smsp__sass_thread_inst_executed_op_ffma_pred_on.sum
+
+# Memory Operations
+l1tex__t_bytes.sum
+l1tex__t_bytes_pipe_lsu_mem_global.sum

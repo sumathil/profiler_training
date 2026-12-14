@@ -1,4 +1,5 @@
 #include <hip/hip_runtime.h>
+#include <roctracer/roctx.h>
 #include <iostream>
 #include <cmath>
 #include <cstdlib>
@@ -13,6 +14,13 @@
             exit(1); \
         } \
     }
+
+// RAII wrapper for roctx ranges
+class RoctxRange {
+public:
+    RoctxRange(const char* name) { roctxRangePush(name); }
+    ~RoctxRange() { roctxRangePop(); }
+};
 
 // Naive matrix multiplication kernel
 __global__ void matmul_naive(const float* A, const float* B, float* C,
@@ -165,19 +173,28 @@ int main(int argc, char** argv) {
     float* h_C_ref = (float*)malloc(sizeC);
 
     // Initialize matrices
-    srand(42);
-    initMatrix(h_A, M, K);
-    initMatrix(h_B, K, N);
+    {
+        RoctxRange range("Initialize Matrices");
+        srand(42);
+        initMatrix(h_A, M, K);
+        initMatrix(h_B, K, N);
+    }
 
     // Allocate device memory
     float *d_A, *d_B, *d_C;
-    CHECK_HIP(hipMalloc(&d_A, sizeA));
-    CHECK_HIP(hipMalloc(&d_B, sizeB));
-    CHECK_HIP(hipMalloc(&d_C, sizeC));
+    {
+        RoctxRange range("Allocate Device Memory");
+        CHECK_HIP(hipMalloc(&d_A, sizeA));
+        CHECK_HIP(hipMalloc(&d_B, sizeB));
+        CHECK_HIP(hipMalloc(&d_C, sizeC));
+    }
 
     // Copy data to device
-    CHECK_HIP(hipMemcpy(d_A, h_A, sizeA, hipMemcpyHostToDevice));
-    CHECK_HIP(hipMemcpy(d_B, h_B, sizeB, hipMemcpyHostToDevice));
+    {
+        RoctxRange range("Host to Device");
+        CHECK_HIP(hipMemcpy(d_A, h_A, sizeA, hipMemcpyHostToDevice));
+        CHECK_HIP(hipMemcpy(d_B, h_B, sizeB, hipMemcpyHostToDevice));
+    }
 
     // Define grid and block dimensions
     dim3 blockDim(TILE_SIZE, TILE_SIZE);
@@ -185,47 +202,68 @@ int main(int argc, char** argv) {
                  (M + TILE_SIZE - 1) / TILE_SIZE);
 
     // Warm-up
-    hipLaunchKernelGGL(matmul_naive, gridDim, blockDim, 0, 0,
-                       d_A, d_B, d_C, M, N, K);
-    CHECK_HIP(hipDeviceSynchronize());
+    {
+        RoctxRange range("Warmup");
+        hipLaunchKernelGGL(matmul_naive, gridDim, blockDim, 0, 0,
+                           d_A, d_B, d_C, M, N, K);
+        CHECK_HIP(hipDeviceSynchronize());
+    }
 
     // Benchmark naive kernel
     int iterations = 10;
-    auto start = std::chrono::high_resolution_clock::now();
-    for (int i = 0; i < iterations; ++i) {
-        hipLaunchKernelGGL(matmul_naive, gridDim, blockDim, 0, 0,
-                           d_A, d_B, d_C, M, N, K);
+    double time_naive;
+    {
+        RoctxRange range("Benchmark Naive");
+        auto start = std::chrono::high_resolution_clock::now();
+        for (int i = 0; i < iterations; ++i) {
+            hipLaunchKernelGGL(matmul_naive, gridDim, blockDim, 0, 0,
+                               d_A, d_B, d_C, M, N, K);
+        }
+        CHECK_HIP(hipDeviceSynchronize());
+        auto end = std::chrono::high_resolution_clock::now();
+        time_naive = std::chrono::duration<double, std::milli>(end - start).count() / iterations;
     }
-    CHECK_HIP(hipDeviceSynchronize());
-    auto end = std::chrono::high_resolution_clock::now();
-    double time_naive = std::chrono::duration<double, std::milli>(end - start).count() / iterations;
 
     // Copy result back
-    CHECK_HIP(hipMemcpy(h_C, d_C, sizeC, hipMemcpyDeviceToHost));
+    {
+        RoctxRange range("Device to Host (Naive)");
+        CHECK_HIP(hipMemcpy(h_C, d_C, sizeC, hipMemcpyDeviceToHost));
+    }
 
     // Benchmark tiled kernel
-    start = std::chrono::high_resolution_clock::now();
-    for (int i = 0; i < iterations; ++i) {
-        hipLaunchKernelGGL(matmul_tiled, gridDim, blockDim, 0, 0,
-                           d_A, d_B, d_C, M, N, K);
+    double time_tiled;
+    {
+        RoctxRange range("Benchmark Tiled");
+        auto start = std::chrono::high_resolution_clock::now();
+        for (int i = 0; i < iterations; ++i) {
+            hipLaunchKernelGGL(matmul_tiled, gridDim, blockDim, 0, 0,
+                               d_A, d_B, d_C, M, N, K);
+        }
+        CHECK_HIP(hipDeviceSynchronize());
+        auto end = std::chrono::high_resolution_clock::now();
+        time_tiled = std::chrono::duration<double, std::milli>(end - start).count() / iterations;
     }
-    CHECK_HIP(hipDeviceSynchronize());
-    end = std::chrono::high_resolution_clock::now();
-    double time_tiled = std::chrono::duration<double, std::milli>(end - start).count() / iterations;
 
     // Copy tiled result
     float* h_C_tiled = (float*)malloc(sizeC);
-    CHECK_HIP(hipMemcpy(h_C_tiled, d_C, sizeC, hipMemcpyDeviceToHost));
+    {
+        RoctxRange range("Device to Host (Tiled)");
+        CHECK_HIP(hipMemcpy(h_C_tiled, d_C, sizeC, hipMemcpyDeviceToHost));
+    }
 
     // Benchmark vectorized kernel
-    start = std::chrono::high_resolution_clock::now();
-    for (int i = 0; i < iterations; ++i) {
-        hipLaunchKernelGGL(matmul_vectorized, gridDim, blockDim, 0, 0,
-                           d_A, d_B, d_C, M, N, K);
+    double time_vectorized;
+    {
+        RoctxRange range("Benchmark Vectorized");
+        auto start = std::chrono::high_resolution_clock::now();
+        for (int i = 0; i < iterations; ++i) {
+            hipLaunchKernelGGL(matmul_vectorized, gridDim, blockDim, 0, 0,
+                               d_A, d_B, d_C, M, N, K);
+        }
+        CHECK_HIP(hipDeviceSynchronize());
+        auto end = std::chrono::high_resolution_clock::now();
+        time_vectorized = std::chrono::duration<double, std::milli>(end - start).count() / iterations;
     }
-    CHECK_HIP(hipDeviceSynchronize());
-    end = std::chrono::high_resolution_clock::now();
-    double time_vectorized = std::chrono::duration<double, std::milli>(end - start).count() / iterations;
 
     // Calculate performance metrics
     double gflops = (2.0 * M * N * K * 1e-9);
@@ -250,14 +288,17 @@ int main(int argc, char** argv) {
     // }
 
     // Cleanup
-    free(h_A);
-    free(h_B);
-    free(h_C);
-    free(h_C_ref);
-    free(h_C_tiled);
-    CHECK_HIP(hipFree(d_A));
-    CHECK_HIP(hipFree(d_B));
-    CHECK_HIP(hipFree(d_C));
+    {
+        RoctxRange range("Cleanup");
+        free(h_A);
+        free(h_B);
+        free(h_C);
+        free(h_C_ref);
+        free(h_C_tiled);
+        CHECK_HIP(hipFree(d_A));
+        CHECK_HIP(hipFree(d_B));
+        CHECK_HIP(hipFree(d_C));
+    }
 
     return 0;
 }

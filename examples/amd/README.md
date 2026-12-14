@@ -1,396 +1,838 @@
-# AMD Profiling Tools Training
+# AMD GPU Profiling - Complete Guide
 
-This directory contains examples and instructions for profiling HIP and ROCm applications using AMD's profiling tools.
+**Comprehensive guide to profiling AMD ROCm/HIP applications.**
 
-## AMD Profiling Tools Overview
+This document consolidates all AMD profiling documentation into one place. Everything you need for AMD GPU profiling is here.
 
-AMD provides several profiling tools for HIP/ROCm applications:
+---
 
-1. **rocprof** - Command-line profiler for collecting kernel metrics and performance counters
-2. **rocm-systems** - System-wide profiler (similar to NVIDIA Nsight Systems) for timeline tracing
-3. **rocTracer** - Low-level API tracing library (used internally by rocprof)
+## Table of Contents
 
-## Requirements
+1. [Quick Start (15 Minutes)](#quick-start-15-minutes)
+2. [Understanding GPU Performance](#understanding-gpu-performance)
+3. [AMD Tools Reference](#amd-tools-reference)
+4. [Examples in This Directory](#examples-in-this-directory)
+5. [Training Workshop (1 Hour)](#training-workshop-1-hour)
+6. [Optimization Patterns](#optimization-patterns)
+7. [Advanced Workflows](#advanced-workflows)
+8. [NVIDIA to AMD Comparison](#nvidia-to-amd-comparison)
+9. [Troubleshooting](#troubleshooting)
+10. [CLI Quick Reference](#cli-quick-reference)
 
-- AMD GPU (RDNA, CDNA architectures)
-- ROCm 5.0+ installed
-- HIP runtime and compiler
-- Python 3.8+ (for PyTorch examples)
+---
 
-### Install ROCm
+## Quick Start (15 Minutes)
 
-Follow the official ROCm installation guide:
-```bash
-# Ubuntu/Debian
-wget https://repo.radeon.com/rocm/rocm.gpg.key -O - | gpg --dearmor | sudo tee /etc/apt/keyrings/rocm.gpg > /dev/null
-echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/rocm.gpg] https://repo.radeon.com/rocm/apt/debian jammy main" | sudo tee /etc/apt/sources.list.d/rocm.list
-sudo apt update
-sudo apt install rocm-hip-sdk rocprofiler-dev rocm-smi-lib
-```
-
-Install profiling tools:
-```bash
-# Install rocprof and rocm-systems
-sudo apt install rocprofiler-dev roctracer-dev
-```
-
-Add ROCm to your PATH:
-```bash
-export PATH=/opt/rocm/bin:$PATH
-export LD_LIBRARY_PATH=/opt/rocm/lib:$LD_LIBRARY_PATH
-```
-
-### Verify Installation
+### Prerequisites Check
 
 ```bash
-rocm-smi  # Check GPU info
-hipconfig --version  # Check HIP version
-rocprof --version  # Check rocprof version
+rocm-smi              # See your GPU
+hipcc --version       # Check ROCm compiler
+rocprofv3 --version   # Check profiler (always available with ROCm 6.x+)
 ```
 
-## AMD Profiling Tools
-
-### 1. rocprof - Performance Metrics Collection
-
-`rocprof` is the primary command-line profiler for ROCm applications. It collects kernel execution times, memory operations, and hardware performance counters.
-
-#### Basic Usage
-
-Profile kernel execution:
-```bash
-rocprof --stats ./hip_application
-```
-
-Collect specific metrics:
-```bash
-rocprof --stats --hsa-trace ./hip_application
-```
-
-Generate detailed trace with timestamps:
-```bash
-rocprof --sys-trace ./hip_application
-```
-
-#### Advanced Features
-
-**Collect Hardware Metrics:**
-```bash
-rocprof -i metrics.txt ./hip_application
-```
-
-Create a `metrics.txt` file with desired counters:
-```
-pmc : Wavefronts VALUInsts SALUInsts SFetchInsts FlatVMemInsts LDSInsts GDSInsts VALUUtilization FetchSize WriteSize
-```
-
-**Common Performance Metrics:**
-- `Wavefronts` - Total wavefronts dispatched
-- `VALUInsts` - Vector ALU instructions
-- `VALUUtilization` - Vector ALU utilization percentage
-- `MemUnitStalled` - Memory unit stall cycles
-- `WriteSize` - Total bytes written to memory
-- `FetchSize` - Total bytes read from memory
-
-**Profile Specific Kernels:**
-```bash
-rocprof --kernel-trace ./hip_application
-```
-
-#### Output Files
-
-rocprof generates several output files:
-- `results.csv` - Kernel execution statistics
-- `results.stats.csv` - Summary statistics
-- `results.json` - JSON format results for programmatic analysis
-
-### 2. rocm-systems - System Timeline Profiling
-
-rocm-systems (AMD's equivalent to NVIDIA Nsight Systems) provides system-wide timeline profiling with CPU and GPU activity visualization.
-
-#### Installation
-
-rocm-systems is typically included with ROCm SDK. Verify installation:
-```bash
-which rocprof  # rocm-systems uses rocprof backend
-```
-
-#### Basic Usage - Timeline Tracing
-
-**Generate timeline trace:**
-```bash
-rocprof --sys-trace ./hip_application
-```
-
-This generates JSON trace files that can be visualized.
-
-**Trace with HIP API calls:**
-```bash
-rocprof --hip-trace ./hip_application
-```
-
-**Trace with HSA operations:**
-```bash
-rocprof --hsa-trace ./hip_application
-```
-
-**Combined tracing:**
-```bash
-rocprof --sys-trace --hip-trace --hsa-trace ./hip_application
-```
-
-#### Visualization
-
-Timeline traces can be viewed using:
-
-1. **Chrome Tracing** (`chrome://tracing`):
-   ```bash
-   # rocprof generates results.json
-   # Open Chrome browser
-   # Navigate to chrome://tracing
-   # Load results.json
-   ```
-
-2. **Perfetto** (https://ui.perfetto.dev/):
-   ```bash
-   # Convert to perfetto format if needed
-   # Upload to https://ui.perfetto.dev/
-   ```
-
-#### What Timeline Traces Show
-
-- Kernel execution timeline
-- HIP API calls (hipMemcpy, hipLaunchKernel, etc.)
-- HSA operations
-- CPU-GPU synchronization points
-- Memory transfers
-- Idle periods and bottlenecks
-
-### 3. rocTracer - API Call Tracing
-
-rocTracer provides low-level API call tracing for HIP and HSA runtimes.
-
-#### Basic Usage
+### Build Examples
 
 ```bash
-roctracer ./hip_application
+# From repository root
+cd ../..
+cmake -S . -B build_amd -DUSE_AMD=ON -DENABLE_LINEINFO=ON
+cmake --build build_amd -j
+
+# Or use convenience script
+./scripts/build_amd.sh
 ```
 
-Enable specific API domains:
-```bash
-roctracer -d hip,hsa ./hip_application
-```
-
-#### Output
-
-Generates timeline traces showing:
-- HIP API calls (hipMemcpy, hipLaunchKernel, etc.)
-- HSA operations
-- Timestamps and durations
-- Correlation between CPU and GPU activities
-
-## Example Programs
-
-### 1. HIP Matrix Multiplication
-
-A basic matrix multiplication example using HIP:
-- `matrix_multiply.hip` - HIP implementation with various optimizations
-- Demonstrates global memory, shared memory, and register tiling
-
-### 2. HIP GEMM Benchmark
-
-Comprehensive GEMM benchmark comparing:
-- Naive implementation
-- Tiled/shared memory version
-- rocBLAS library call
-
-### 3. PyTorch on ROCm
-
-Training examples with profiling annotations:
-- MNIST classifier with roctracer integration
-- Transformer model training
-- Demonstrates PyTorch profiler on ROCm backend
-
-## Profiling Workflow Examples
-
-### Example 1: Profile and Optimize Matrix Multiply
+### Your First Profile
 
 ```bash
-# Build the example
-hipcc -O3 matrix_multiply.hip -o matrix_multiply
+# 1. Run without profiling
+./build_amd/matmul_hip
 
-# Profile with rocprof
-rocprof --stats --hsa-trace ./matrix_multiply
+# 2. Profile with rocprofv3
+rocprofv3 --stats ./build_amd/matmul_hip
 
-# View results
-cat results.stats.csv
-
-# Collect detailed metrics
-rocprof -i metrics.txt ./matrix_multiply
+# 3. View results
 cat results.csv
+
+# 4. Timeline trace (for visualization)
+rocprofv3 --sys-trace --hip-trace ./build_amd/matmul_hip
+# View results.json in chrome://tracing or https://ui.perfetto.dev
 ```
 
-### Example 2: Timeline Analysis with rocm-systems
+**What to look for**:
+- Kernel execution time (TotalDuration column in results.csv)
+- Number of kernel calls (Calls column)
+- Compare naive vs optimized versions
 
-```bash
-# Generate system timeline
-rocprof --sys-trace --hip-trace ./matrix_multiply
-
-# View results.json in Chrome
-# 1. Open Chrome browser
-# 2. Navigate to chrome://tracing
-# 3. Load results.json
-```
-
-Look for:
-- Kernel execution gaps (idle GPU)
-- Memory transfer overhead
-- CPU-GPU synchronization bottlenecks
-- Kernel launch overhead
-
-### Example 3: Python Application Profiling
-
-```bash
-cd ../pytorch
-
-# Profile PyTorch training with rocprof
-rocprof --stats --hip-trace python mnist_rocm.py
-
-# View kernel statistics
-cat results.stats.csv
-
-# View timeline in Chrome
-# Load results.json in chrome://tracing
-```
-
-### Example 4: Compare Multiple Implementations
+### Quick Comparison
 
 ```bash
 # Profile naive version
-rocprof --stats -o naive ./matmul_naive
+rocprofv3 --stats ./build_amd/matmul_hip
+mv results.csv naive_results.csv
 
 # Profile optimized version
-rocprof --stats -o optimized ./matmul_optimized
+rocprofv3 --stats ./build_amd/matmul_rocblas
+mv results.csv rocblas_results.csv
 
-# Profile library version
-rocprof --stats -o rocblas ./matmul_rocblas
-
-# Compare results from .stats.csv files
-diff naive.stats.csv optimized.stats.csv
+# Compare kernel times
+grep "matmul\|gemm" naive_results.csv rocblas_results.csv
 ```
 
-## Common Profiling Metrics Explained
+---
 
-### Kernel Execution Metrics
-- **Duration** - Total kernel execution time
-- **Grid Size** - Number of workgroups launched
-- **Workgroup Size** - Threads per workgroup
-- **VGPR/SGPR Usage** - Register usage per wavefront
+## Understanding GPU Performance
 
-### Memory Metrics
-- **FetchSize** - Bytes read from global memory
-- **WriteSize** - Bytes written to global memory
-- **L2 Cache Hit Rate** - Percentage of L2 cache hits
-- **Memory Bandwidth** - Achieved memory bandwidth (GB/s)
+### The 3 Numbers That Matter
 
-### Compute Metrics
-- **VALUUtilization** - Vector ALU utilization (%)
-- **SALUUtilization** - Scalar ALU utilization (%)
-- **Occupancy** - Wavefront occupancy (active wavefronts / max wavefronts)
-- **IPC** - Instructions per cycle
+#### 1. VALU Utilization (Compute)
+**What**: % of vector ALU units actively working  
+**Good**: >60%  
+**Bad**: <40% → waiting on memory
 
-## Optimization Tips
+#### 2. Memory Bandwidth (HBM)
+**What**: % of HBM bandwidth being used  
+**Good**: >60%  
+**Bad**: <40% → underutilizing memory
+
+#### 3. Wavefront Occupancy (Threads)
+**What**: % of maximum wavefronts running  
+**Good**: >50%  
+**Bad**: <25% → GPU mostly empty
+
+### The 4 Performance Patterns
+
+| Pattern | Compute% | Memory% | Occupancy% | What to Do |
+|---------|----------|---------|-----------|------------|
+| **Memory-Bound** | <40% | >70% | >50% | Optimize memory (LDS, coalescing) |
+| **Compute-Bound** | >70% | <40% | >50% | Well optimized |
+| **Balanced** | >60% | >60% | >50% | Excellent |
+| **Broken** | <40% | <40% | <30% | Fix occupancy |
+
+**Note**: rocprofv3 provides basic timing. For detailed hardware metrics, use optional rocprofiler-compute.
+
+---
+
+## AMD Tools Reference
+
+### rocprofv3 (Primary Tool)
+
+**Always available** with ROCm 6.x+. One tool for both timeline and kernel stats.
+
+#### Basic Profiling
+```bash
+# Kernel statistics
+rocprofv3 --stats ./myapp
+cat results.csv
+```
+
+**CSV columns**:
+- `Name`: Kernel or operation name
+- `Calls`: Number of launches
+- `TotalDuration`: Total time (ns)
+- `AverageTime`: Average per call
+- `Percentage`: % of total time
+
+#### Timeline Tracing
+```bash
+# Generate timeline
+rocprofv3 --sys-trace --hip-trace ./myapp
+
+# View results.json in:
+# - Chrome: chrome://tracing
+# - Perfetto: https://ui.perfetto.dev
+```
+
+#### With Timestamps
+```bash
+rocprofv3 --stats --timestamp on ./myapp
+```
+
+#### With ROCTx Annotations
+```bash
+# In your code:
+#include <roctx.h>
+roctxRangePush("Region Name");
+// code
+roctxRangePop();
+
+# Profile with roctx
+rocprofv3 --sys-trace --roctx-trace ./myapp
+```
+
+### Advanced Tools (Optional)
+
+**rocprofiler-compute** (formerly Omniperf)
+- Detailed hardware metrics (like NVIDIA's ncu)
+- Requires separate installation
+- Use after rocprofv3 identifies bottleneck
+
+**rocprofiler-systems** (formerly Omnitrace)
+- System-wide tracing
+- Requires separate installation
+- For application-level profiling
+
+**For training**: rocprofv3 is sufficient!
+
+### Tool Comparison
+
+| Task | NVIDIA | AMD |
+|------|--------|-----|
+| Timeline | nsys | rocprofv3 --sys-trace |
+| Kernel stats | ncu | rocprofv3 --stats |
+| Detailed metrics | ncu --set full | rocprofiler-compute (optional) |
+
+**Key difference**: AMD uses one tool (rocprofv3) for both timeline and kernel stats!
+
+---
+
+## Examples in This Directory
+
+### Matrix Multiplication
+
+**[matrix_multiply.hip](matrix_multiply.hip)** - HIP kernel
+- Global memory only
+- Baseline performance
+- Use for comparison
+
+**[matrix_multiply_rocblas.hip](matrix_multiply_rocblas.hip)** - Library comparison
+- Custom kernel vs rocBLAS GEMM
+- Shows performance ceiling
+- 50-100x speedup typical
+
+**Usage**:
+```bash
+# Build
+./scripts/build_amd.sh
+
+# Run
+./build_amd/matmul_hip
+./build_amd/matmul_rocblas
+
+# Profile and compare
+rocprofv3 --stats ./build_amd/matmul_hip
+mv results.csv hip_results.csv
+
+rocprofv3 --stats ./build_amd/matmul_rocblas
+mv results.csv rocblas_results.csv
+
+diff hip_results.csv rocblas_results.csv
+```
+
+### Stencil Operations
+
+**[stencil_2d_benchmark.hip](stencil_2d_benchmark.hip)** - Basic 2D stencil
+- Memory-bound pattern
+- Global memory access
+
+**[stencil_2d_tiled.hip](stencil_2d_tiled.hip)** - LDS optimized
+- Uses Local Data Share (AMD's shared memory)
+- Reduced global memory traffic
+- 2-3x speedup
+
+### Roofline Analysis
+
+**[roofline_demo.hip](roofline_demo.hip)** - Performance bounds
+- Demonstrates compute vs memory bounds
+- Shows theoretical limits
+
+### Profiling Annotations
+
+**[profiling_annotations.hip](profiling_annotations.hip)** - roctx usage
+- Custom annotations for regions
+- Better timeline visualization
+
+---
+
+## Training Workshop (1 Hour)
+
+### Why Profile GPUs? (5 min)
+
+GPUs fail invisibly:
+- Kernel uses only 20% of GPU
+- Memory transfers dominate
+- Threads sit idle
+- Much slower than rocBLAS
+
+**Real example**:
+```
+Naive HIP:    8.0 ms  →    260 GFLOPS
+rocBLAS:      0.08 ms → 26,000 GFLOPS (100x faster!)
+```
+
+### Quick Win (15 min)
+
+Compare implementations:
+```bash
+# Profile naive
+rocprofv3 --stats ./build_amd/matmul_hip
+mv results.csv naive_results.csv
+
+# Profile rocBLAS
+rocprofv3 --stats ./build_amd/matmul_rocblas
+mv results.csv rocblas_results.csv
+
+# Compare
+grep "matmul\|gemm" naive_results.csv
+grep "matmul\|gemm" rocblas_results.csv
+```
+
+### Understanding rocprofv3 Output (10 min)
+
+**Example results.csv**:
+```
+Name,Calls,TotalDuration(ns),AverageTime(ns),Percentage
+matmul_kernel,1,50234567,50234567,99.5
+hipMemcpy HtoD,2,145234,72617,0.3
+hipMemcpy DtoH,1,98123,98123,0.2
+```
+
+**What it tells you**:
+- Kernel takes 50ms (99.5% of time)
+- Memory copies are fast (0.5%) - not the bottleneck
+- Only 1 kernel launch - no overhead problem
+
+### Hands-On Exercises (20 min)
+
+**Exercise 1**: Compare implementations
+```bash
+# HIP kernel
+rocprofv3 --stats ./build_amd/matmul_hip
+cp results.csv hip_results.csv
+
+# rocBLAS
+rocprofv3 --stats ./build_amd/matmul_rocblas
+cp results.csv rocblas_results.csv
+
+# Calculate speedup from TotalDuration values
+```
+
+**Exercise 2**: Timeline visualization
+```bash
+# Generate trace
+rocprofv3 --sys-trace --hip-trace ./build_amd/matmul_hip
+
+# Upload results.json to chrome://tracing
+# Look for:
+# - Kernel execution on GPU timeline
+# - Memory copy operations
+# - CPU/GPU overlap
+```
+
+### Tool Selection (5 min)
+
+| Task | Command |
+|------|---------|
+| Find slow code | `rocprofv3 --sys-trace ./app` |
+| Kernel timing | `rocprofv3 --stats ./app` |
+| Compare versions | rocprofv3 both, compare CSV |
+
+### Your Workflow (10 min)
+
+**5-step recipe**:
+
+1. **Baseline**: `rocprofv3 --stats ./myapp`
+2. **Identify hot kernel**: Check TotalDuration column
+3. **Timeline** (if needed): `rocprofv3 --sys-trace ./myapp`
+4. **Optimize**: Based on profiling data
+5. **Verify**: Profile v2, compare CSV results
+
+### Takeaways (5 min)
+
+**Commands to remember**:
+```bash
+# Basic profiling
+rocprofv3 --stats ./myapp
+cat results.csv
+
+# Timeline
+rocprofv3 --sys-trace --hip-trace ./myapp
+# View results.json in chrome://tracing
+```
+
+---
+
+## Optimization Patterns
 
 ### Memory Optimization
-1. **Coalesce memory accesses** - Align consecutive threads to consecutive memory
-2. **Use shared memory** - Reduce global memory traffic
-3. **Minimize bank conflicts** - Distribute LDS accesses across banks
-4. **Increase cache hit rate** - Improve temporal/spatial locality
+
+#### Pattern 1: Non-Coalesced Memory Access
+
+**Problem**: Low memory bandwidth despite high traffic
+
+**Identify**:
+```bash
+rocprofv3 --stats ./app
+# Look for high kernel time with memory-bound pattern
+```
+
+**Bad Code** (strided access):
+```cpp
+// Column-major access (non-coalesced)
+__global__ void transpose_bad(float* in, float* out, int width, int height) {
+    int x = blockIdx.x * blockDim.x + threadIdx.x;
+    int y = blockIdx.y * blockDim.y + threadIdx.y;
+    
+    if (x < width && y < height) {
+        out[x * height + y] = in[y * width + x];  // Strided write!
+    }
+}
+```
+
+**Good Code** (use LDS):
+```cpp
+// Use shared memory for coalesced access
+__global__ void transpose_good(float* in, float* out, int width, int height) {
+    __shared__ float tile[32][33];  // +1 to avoid bank conflicts
+    
+    int x = blockIdx.x * 32 + threadIdx.x;
+    int y = blockIdx.y * 32 + threadIdx.y;
+    
+    // Coalesced read
+    if (x < width && y < height) {
+        tile[threadIdx.y][threadIdx.x] = in[y * width + x];
+    }
+    __syncthreads();
+    
+    // Swap coordinates for transpose
+    x = blockIdx.y * 32 + threadIdx.x;
+    y = blockIdx.x * 32 + threadIdx.y;
+    
+    // Coalesced write
+    if (x < height && y < width) {
+        out[y * height + x] = tile[threadIdx.x][threadIdx.y];
+    }
+}
+```
+
+**Verification**: Expect 6-8x speedup
+
+#### Pattern 2: Excessive Global Memory Traffic
+
+**Problem**: Reloading same data from global memory
+
+**Solution**: Use LDS (Local Data Share - AMD's shared memory)
+
+**Example** (matrix multiply):
+```cpp
+__global__ void matmul_lds(float* A, float* B, float* C, int N) {
+    __shared__ float As[TILE_SIZE][TILE_SIZE];
+    __shared__ float Bs[TILE_SIZE][TILE_SIZE];
+    
+    int tx = threadIdx.x, ty = threadIdx.y;
+    int row = blockIdx.y * TILE_SIZE + ty;
+    int col = blockIdx.x * TILE_SIZE + tx;
+    
+    float sum = 0.0f;
+    
+    for (int tile = 0; tile < N/TILE_SIZE; ++tile) {
+        // Load tile into LDS
+        As[ty][tx] = A[row * N + tile * TILE_SIZE + tx];
+        Bs[ty][tx] = B[(tile * TILE_SIZE + ty) * N + col];
+        __syncthreads();
+        
+        // Compute with LDS data
+        for (int k = 0; k < TILE_SIZE; ++k) {
+            sum += As[ty][k] * Bs[k][tx];
+        }
+        __syncthreads();
+    }
+    
+    C[row * N + col] = sum;
+}
+```
 
 ### Compute Optimization
-1. **Maximize occupancy** - Balance register usage and shared memory
-2. **Reduce divergence** - Minimize branch divergence within wavefronts
-3. **Increase instruction-level parallelism** - Unroll loops, interleave operations
-4. **Use appropriate data types** - FP16/BF16 for ML workloads when possible
+
+#### Pattern 3: Expensive Operations
+
+**Problem**: Using slow math operations
+
+**Identify**: High compute time, low memory usage
+
+**Solutions**:
+```cpp
+// Use fast math intrinsics
+__global__ void optimize_math(float* data, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) {
+        // Slow
+        float x = sqrt(data[i]);
+        
+        // Fast (use built-in)
+        float y = __fsqrt_rn(data[i]);  // Fast square root
+        
+        // For division
+        float z = __fdividef(1.0f, data[i]);  // Fast reciprocal
+    }
+}
+```
+
+### Occupancy Optimization
+
+#### Pattern 4: Low Occupancy
+
+**Problem**: Too few wavefronts per CU
+
+**Identify**:
+```bash
+# Low kernel performance despite good memory/compute
+# Likely: using too many resources per thread
+```
+
+**Solutions**:
+1. **Reduce register usage**
+   ```cpp
+   // Reuse variables instead of declaring many
+   ```
+
+2. **Reduce LDS usage**
+   ```cpp
+   // Use smaller tiles or dynamic allocation
+   ```
+
+3. **Adjust block size**
+   ```cpp
+   // Try 256 threads per block instead of 1024
+   dim3 block(16, 16);  // 256 threads
+   dim3 grid((N+15)/16, (N+15)/16);
+   ```
 
 ### Launch Configuration
-1. **Workgroup size** - Typically multiples of 64 (wavefront size)
-2. **Grid size** - Ensure enough workgroups to saturate GPU
-3. **Resource usage** - Monitor VGPR/SGPR/LDS usage per wavefront
+
+#### Pattern 5: Poor Block Size
+
+**Problem**: Suboptimal thread block dimensions
+
+**Guidelines**:
+- **Minimum**: 64 threads per block (1 wavefront)
+- **Recommended**: 256 threads per block (4 wavefronts)
+- **Maximum**: 1024 threads per block
+
+**Examples**:
+```cpp
+// Good for 2D problems
+dim3 block(16, 16);  // 256 threads
+dim3 grid((width+15)/16, (height+15)/16);
+
+// Good for 1D problems
+int threads = 256;
+int blocks = (n + threads - 1) / threads;
+```
+
+---
+
+## Advanced Workflows
+
+### Workflow 1: Find Bottleneck
+
+```bash
+# Profile
+rocprofv3 --stats ./myapp
+
+# Check results, sort by duration
+cat results.csv | sort -t',' -k3 -nr | head -10
+
+# Identify slowest kernel
+# Compare to library baseline
+rocprofv3 --stats ./myapp_with_rocblas
+```
+
+### Workflow 2: Timeline Analysis
+
+```bash
+# Generate trace
+rocprofv3 --sys-trace --hip-trace ./myapp
+
+# View in browser (chrome://tracing)
+# Look for:
+# - Kernel execution time
+# - CPU/GPU overlap (or lack of)
+# - Memory copy operations
+# - Idle time
+```
+
+### Workflow 3: Optimization Iteration
+
+```bash
+# Baseline
+rocprofv3 --stats ./app_v1
+cp results.csv v1.csv
+
+# After optimization
+rocprofv3 --stats ./app_v2
+cp results.csv v2.csv
+
+# Compare
+grep "my_kernel" v1.csv v2.csv
+# Calculate speedup
+```
+
+### Workflow 4: Multi-Version Comparison
+
+```bash
+# Profile all versions
+for version in v1 v2 v3; do
+    rocprofv3 --stats ./app_${version}
+    mv results.csv ${version}_results.csv
+done
+
+# Extract and compare
+for version in v1 v2 v3; do
+    echo "=== $version ==="
+    grep "my_kernel" ${version}_results.csv
+done
+```
+
+### Workflow 5: Roofline Analysis
+
+Build performance model:
+
+```bash
+# Profile with detailed metrics (requires rocprofiler-compute)
+omniperf profile -n myapp -- ./myapp
+omniperf analyze -p workload/myapp --roof-only
+
+# Or manual roofline:
+# 1. Measure peak bandwidth: Run memory benchmark
+# 2. Measure peak compute: Run compute benchmark
+# 3. Measure your kernel: Get FLOPs and bytes transferred
+# 4. Plot operational intensity vs performance
+```
+
+---
+
+## NVIDIA to AMD Comparison
+
+### Terminology
+
+| Concept | NVIDIA | AMD |
+|---------|--------|-----|
+| Compute unit | SM (Streaming Multiprocessor) | CU (Compute Unit) |
+| Thread group | Warp (32 threads) | Wavefront (64 threads) |
+| Shared memory | Shared memory | LDS (Local Data Share) |
+| Memory | GDDR6/HBM2 | HBM2/HBM2e/HBM3 |
+| Math instruction | CUDA core | VALU (Vector ALU) |
+
+### Profiling Tools
+
+| Task | NVIDIA | AMD |
+|------|--------|-----|
+| Timeline profiling | `nsys profile` | `rocprofv3 --sys-trace` |
+| Kernel analysis | `ncu --set full` | `rocprofv3 --stats` |
+| Detailed metrics | `ncu` | `rocprofiler-compute` |
+| View timeline | nsys-ui | chrome://tracing |
+
+### Code Conversion
+
+**CUDA to HIP**:
+```cpp
+// CUDA
+#include <cuda_runtime.h>
+cudaMalloc(&d_data, size);
+cudaMemcpy(d_data, h_data, size, cudaMemcpyHostToDevice);
+kernel<<<grid, block>>>(d_data);
+cudaDeviceSynchronize();
+cudaFree(d_data);
+
+// HIP (almost identical)
+#include <hip/hip_runtime.h>
+hipMalloc(&d_data, size);
+hipMemcpy(d_data, h_data, size, hipMemcpyHostToDevice);
+hipLaunchKernelGGL(kernel, grid, block, 0, 0, d_data);
+hipDeviceSynchronize();
+hipFree(d_data);
+```
+
+**Shared Memory**:
+```cpp
+// CUDA
+__shared__ float sdata[256];
+
+// HIP (identical)
+__shared__ float sdata[256];
+```
+
+### GPU Architecture
+
+| GPU | Architecture | Target | Build Flag |
+|-----|-------------|--------|------------|
+| MI100 | CDNA1 | gfx908 | `-DAMD_ARCH_GFX908=ON` |
+| MI210/MI250 | CDNA2 | gfx90a | `-DAMD_ARCH_GFX90A=ON` |
+| MI300 | CDNA3 | gfx942 | `-DAMD_ARCH_GFX942=ON` |
+
+---
 
 ## Troubleshooting
 
-### rocprof Issues
+### "rocprofv3: command not found"
 
-**Error: "rocprofiler: roctracer is not initialized"**
+**Check ROCm version**:
 ```bash
-export HSA_TOOLS_LIB=/opt/rocm/lib/libroctracer64.so
+rocm-smi --version
 ```
 
-**Permission denied accessing performance counters:**
+**If ROCm >= 6.0**: Add to PATH
 ```bash
-sudo sh -c 'echo 0 > /proc/sys/kernel/perf_event_paranoid'
+export PATH=$ROCM_PATH/bin:$PATH
+echo 'export PATH=$ROCM_PATH/bin:$PATH' >> ~/.bashrc
 ```
 
-### Timeline Visualization Issues
-
-**Chrome tracing not loading:**
-- Make sure you're using results.json (not results.csv)
-- Try opening in Chromium or Edge browser
-- Convert to Perfetto format if needed
-
-**Missing GPU activity in timeline:**
-Ensure HSA tracing is enabled:
+**If ROCm < 6.0**: Use legacy rocprof
 ```bash
-rocprof --sys-trace --hsa-trace --hip-trace ./app
+rocprof --stats ./app
 ```
 
-## Additional Resources
+### "results.csv is empty"
+
+**Solutions**:
+1. Check kernel actually runs: `./app` without profiler first
+2. Try with timestamp: `rocprofv3 --stats --timestamp on ./app`
+3. Check stderr for errors
+4. Verify app runs without crashes
+
+### "Permission denied" errors
+
+Adjust perf_event_paranoid:
+```bash
+# Check current setting
+cat /proc/sys/kernel/perf_event_paranoid
+
+# If > 1, may need to lower (requires sudo)
+sudo sysctl -w kernel.perf_event_paranoid=1
+```
+
+### Timeline not showing kernels
+
+**Solutions**:
+1. Build with debug info: `-g` flag
+2. Use both flags: `--sys-trace --hip-trace`
+3. Check results.json exists and not empty
+4. Try different viewer (chrome://tracing vs Perfetto)
+
+### Application crashes during profiling
+
+**Solutions**:
+1. Run without profiler to verify app works
+2. Reduce problem size for profiling
+3. Check for race conditions (profiling may change timing)
+4. Disable optimizations temporarily: `-O0`
+
+### Slow profiling
+
+**Solutions**:
+1. Use `--stats` only (faster than `--sys-trace`)
+2. Profile shorter runs
+3. Filter specific kernels if possible
+
+### Missing symbols in trace
+
+**Solutions**:
+1. Build with `-g` for debug symbols
+2. Use `-DENABLE_LINEINFO=ON` in CMake
+3. Don't strip binaries
+
+---
+
+## CLI Quick Reference
+
+### Basic Commands
+
+```bash
+# Check GPU
+rocm-smi
+
+# Check tools
+rocprofv3 --version
+hipcc --version
+
+# Basic profiling
+rocprofv3 --stats ./app
+cat results.csv
+
+# Timeline trace
+rocprofv3 --sys-trace --hip-trace ./app
+# View results.json in chrome://tracing
+
+# With timestamps
+rocprofv3 --stats --timestamp on ./app
+
+# With ROCTx annotations
+rocprofv3 --sys-trace --roctx-trace ./app
+```
+
+### Build Commands
+
+```bash
+# From repo root
+cmake -S . -B build_amd -DUSE_AMD=ON -DENABLE_LINEINFO=ON
+cmake --build build_amd -j
+
+# Specific architecture
+cmake -S . -B build_amd -DUSE_AMD=ON -DAMD_ARCH_GFX908=ON  # MI100
+cmake -S . -B build_amd -DUSE_AMD=ON -DAMD_ARCH_GFX90A=ON  # MI210/MI250
+cmake -S . -B build_amd -DUSE_AMD=ON -DAMD_ARCH_GFX942=ON  # MI300
+```
+
+### Comparison Workflow
+
+```bash
+# Profile two versions
+rocprofv3 --stats ./app_v1
+mv results.csv v1.csv
+
+rocprofv3 --stats ./app_v2
+mv results.csv v2.csv
+
+# Compare
+diff v1.csv v2.csv
+grep "kernel_name" v1.csv v2.csv
+```
+
+### Useful rocm-smi Commands
+
+```bash
+# GPU info
+rocm-smi --showproductname
+
+# Temperature and power
+rocm-smi --showtemp --showpower
+
+# Memory usage
+rocm-smi --showmeminfo VRAM
+
+# Reset GPU (if needed)
+rocm-smi --gpureset
+```
+
+---
+
+## Best Practices
+
+1. **Use rocprofv3** (not legacy rocprof) on ROCm 6.x+
+2. **Start with --stats** to find hot kernels
+3. **Compare to rocBLAS** as baseline
+4. **Use --sys-trace** for visual understanding
+5. **Build with debug info** (-g) for better traces
+6. **Profile representative workloads** - not toy sizes
+7. **Verify without profiler** before profiling
+8. **Use ROCTx** to mark important regions
+
+---
+
+## External Resources
 
 - [ROCm Documentation](https://rocm.docs.amd.com/)
-- [rocprof User Guide](https://rocm.docs.amd.com/projects/rocprofiler/en/latest/)
-- [roctracer Documentation](https://rocm.docs.amd.com/projects/roctracer/en/latest/)
-- [HIP Programming Guide](https://rocm.docs.amd.com/projects/HIP/en/latest/)
-- [AMD GPU Hardware Documentation](https://www.amd.com/en/technologies/cdna)
-- [Chrome Tracing Viewer](chrome://tracing)
+- [rocprofv3 Guide](https://rocm.docs.amd.com/projects/rocprofiler/)
+- [rocprofiler-compute](https://rocm.docs.amd.com/projects/rocprofiler-compute/) (optional)
+- [HIP Programming Guide](https://rocm.docs.amd.com/projects/HIP/)
+- [AMD GPU Architecture](https://www.amd.com/en/products/server-accelerators.html)
 
-## Quick Reference
+---
 
-### Most Common Commands
+**Last Updated**: 2026-12-14  
+**Primary Tool**: rocprofv3 (ROCm 6.x+)  
+**Location**: examples/amd/
 
-```bash
-# Quick kernel profiling
-rocprof --stats ./app
-
-# Detailed system trace with timeline
-rocprof --sys-trace --hip-trace --hsa-trace ./app
-
-# Collect hardware metrics
-rocprof -i metrics.txt ./app
-
-# Profile Python applications
-rocprof --stats --hip-trace python script.py
-
-# View GPU info
-rocm-smi
-rocminfo
-
-# View timeline (load results.json)
-# Open chrome://tracing in Chrome browser
-```
-
-### Useful Environment Variables
-
-```bash
-# rocprof output directory
-export ROCPROF_OUTPUT_DIR=./profiling_results
-
-# AMD GPU device selection
-export HIP_VISIBLE_DEVICES=0
-export ROCR_VISIBLE_DEVICES=0
-
-# Enable verbose output
-export ROCPROFILER_LOG=1
-
-# Set rocprof metrics file
-export ROCPROF_METRICS_FILE=./metrics.txt
-```
+**Start profiling**: `rocprofv3 --stats ./your_app`
