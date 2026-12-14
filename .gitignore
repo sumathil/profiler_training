@@ -1,0 +1,50 @@
+# Build directories
+build/
+build_*/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.pytest_cache/
+
+# Profiling outputs
+*.nsys-rep
+*.ncu-rep
+*.qdrep
+*.qdstrm
+*.sqlite
+results.csv
+results.db
+results.json
+results*.csv
+*.sysinfo.txt
+*.stats.csv
+profile_results*/
+*_results_*/
+
+# Test outputs
+test_output/
+demo_results*/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.log
+*.bak
+*.orig
+
+# Claude files (keep .claude/ for project memory)
+# .claude/ is intentionally NOT ignored - it contains project documentation
